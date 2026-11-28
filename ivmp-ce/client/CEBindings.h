@@ -3,6 +3,7 @@
 
 #include "CEProfile.h"
 #include <windows.h>
+#include <cmath>
 #include <cstring>
 
 namespace ivmp_ce
@@ -72,6 +73,48 @@ struct Engine
         return { reinterpret_cast<void**>(pedOperand), reinterpret_cast<void**>(carOperand),
             reinterpret_cast<EntityPools::LookupHandle>(address + atHandle),
             reinterpret_cast<EntityPools::EncodeHandle>(address + handleOf) };
+    }
+
+    void ReadVehicleControls(const void* vehicle, float& steering, float& gas, float& brake) const
+    {
+        if (!vehicle || !base) return;
+        const auto data = static_cast<const std::uint8_t*>(vehicle);
+        std::memcpy(&steering, data + 0x1088, sizeof(float));
+        std::memcpy(&gas, data + 0x1078, sizeof(float));
+        std::memcpy(&brake, data + 0x107c, sizeof(float));
+        if (!std::isfinite(steering)) steering = 0.0f;
+        if (!std::isfinite(gas)) gas = 0.0f;
+        if (!std::isfinite(brake)) brake = 0.0f;
+    }
+
+    void WriteVehicleControls(void* vehicle, float steering, float gas, float brake) const
+    {
+        if (!vehicle || !base) return;
+        const auto data = static_cast<std::uint8_t*>(vehicle);
+        std::memcpy(data + 0x1088, &steering, sizeof(float));
+        std::memcpy(data + 0x1078, &gas, sizeof(float));
+        std::memcpy(data + 0x107c, &brake, sizeof(float));
+    }
+
+    void SteerVehicleWheels(const void* vehicle, float steering) const
+    {
+        if (!vehicle || !base) return;
+        const auto data = static_cast<const std::uint8_t*>(vehicle);
+        std::uint8_t* wheels = nullptr;
+        int count = 0;
+        std::memcpy(&wheels, data + 0xf80, sizeof(wheels));
+        std::memcpy(&count, data + 0xf84, sizeof(count));
+        if (!wheels || count < 1 || count > 12) return;
+        using SetSteering = void (__thiscall*)(void*, float);
+        const auto set = reinterpret_cast<SetSteering>(Address(Binding::SetWheelSteering));
+        for (int wheel = 0; wheel < count; ++wheel) set(wheels + wheel * 0x170, steering);
+    }
+
+    bool VehicleHeadlights(const void* vehicle) const
+    {
+        const auto data = static_cast<const std::uint8_t*>(vehicle);
+        const auto mode = data[0x10c2] & 3u;
+        return mode == 2u || (mode != 1u && (data[0xf15] & 1u) != 0);
     }
 
     // The CE collider uses aligned 16-byte vectors. IV:MP's CVector3 occupies

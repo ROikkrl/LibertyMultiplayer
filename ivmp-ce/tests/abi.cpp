@@ -46,6 +46,11 @@ void* __thiscall ReadSpeed(void* raw, void* argument)
     return result;
 }
 
+void __thiscall SteerWheel(void* wheel, float steering)
+{
+    std::memcpy(wheel, &steering, sizeof(steering));
+}
+
 template<class Function>
 Engine ForTest(Binding id, Function function)
 {
@@ -72,6 +77,33 @@ int main()
         const auto reader = ForTest(bindings.second, ReadSpeed);
         Check(reader.ReadSpeed(&vehicle, bindings.second, x, y, z), "x86 getter return ABI");
         Check(x == 12.5f && y == -8.0f && z == 1.25f, "velocity round trip");
+    }
+    {
+        std::uint8_t vehicle[0x10c4]{};
+        std::uint8_t wheels[3][0x170]{};
+        auto* array = &wheels[0][0];
+        const int count = 2;
+        std::memcpy(vehicle + 0xf80, &array, sizeof(array));
+        std::memcpy(vehicle + 0xf84, &count, sizeof(count));
+        const auto engine = ForTest(Binding::SetWheelSteering, SteerWheel);
+        engine.SteerVehicleWheels(vehicle, -0.375f);
+        for (int index = 0; index < 3; ++index)
+        {
+            float steering = 0.0f;
+            std::memcpy(&steering, wheels[index], sizeof(steering));
+            Check(steering == (index < count ? -0.375f : 0.0f), "wheel stride, count and steering ABI");
+        }
+        engine.WriteVehicleControls(vehicle, 0.5f, 0.25f, 0.75f);
+        float steer = 0.0f, gas = 0.0f, brake = 0.0f;
+        engine.ReadVehicleControls(vehicle, steer, gas, brake);
+        Check(steer == 0.5f && gas == 0.25f && brake == 0.75f, "vehicle control fields round trip");
+        vehicle[0xf15] = 1;
+        Check(engine.VehicleHeadlights(vehicle), "normal headlight state");
+        vehicle[0x10c2] = 1;
+        Check(!engine.VehicleHeadlights(vehicle), "forced headlights off");
+        vehicle[0xf15] = 0;
+        vehicle[0x10c2] = 2;
+        Check(engine.VehicleHeadlights(vehicle), "forced headlights on");
     }
     const std::uint8_t sample[]{ 0xe8, 0x33, 0xc3 };
     Check(ivmp_ce::Matches(sample, 3, "E8 ?? C3"), "masked signature");

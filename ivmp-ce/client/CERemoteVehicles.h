@@ -13,10 +13,11 @@ class RemoteVehicles
     {
         unsigned generation = 0, revision = 0, hornRevision = 0;
         std::uint32_t handle = 0, model = 0;
-        ULONGLONG nextSpawn = 0, poseAt = 0, poseUntil = 0;
+        ULONGLONG nextSpawn = 0, poseAt = 0, poseUntil = 0, nextDriverHorn = 0;
         CVector3 position;
         VehicleQuaternion rotation;
-        bool requested = false;
+        VehicleState appearance;
+        bool requested = false, applyingControls = false, automobile = false, appearanceApplied = false;
     };
     static constexpr unsigned Limit = 24;
     std::map<EntityId, Replica> replicas;
@@ -46,15 +47,37 @@ class RemoteVehicles
     static void ApplyState(const NativeCall& native, Replica& replica, const VehicleState& vehicle)
     {
         const auto car = replica.handle;
+        auto& previous = replica.appearance;
+        const bool first = !replica.appearanceApplied;
         std::uint32_t result = 0;
-        native.Invoke(0x06441EAF, result, car, unsigned(vehicle.colours[0]), unsigned(vehicle.colours[1]));
-        native.Invoke(0x6CB14354, result, car, unsigned(vehicle.colours[2]), unsigned(vehicle.colours[3]));
-        native.Invoke(0x49B6525C, result, car, vehicle.health > 2000 ? 2000u : vehicle.health);
-        native.Invoke(0x17E2319C, result, car, vehicle.petrol);
-        native.Invoke(0x02A57428, result, car, vehicle.dirt);
-        native.Invoke(0x0CAA42D0, result, car, unsigned(vehicle.engine), 1u);
-        native.Invoke(0x71B81DE7, result, car, vehicle.lights ? 2u : 1u); // FORCE_CAR_LIGHTS
-        native.Invoke(0x7781290F, result, car, unsigned(vehicle.siren));
+        if (first || std::memcmp(previous.colours, vehicle.colours, 2) != 0)
+            native.Invoke(0x06441EAF, result, car, unsigned(vehicle.colours[0]), unsigned(vehicle.colours[1]));
+        if (first || std::memcmp(previous.colours + 2, vehicle.colours + 2, 2) != 0)
+            native.Invoke(0x6CB14354, result, car, unsigned(vehicle.colours[2]), unsigned(vehicle.colours[3]));
+        if (first || previous.health != vehicle.health)
+            native.Invoke(0x49B6525C, result, car, vehicle.health > 2000 ? 2000u : vehicle.health);
+        if (first || previous.petrol != vehicle.petrol)
+            native.Invoke(0x17E2319C, result, car, vehicle.petrol);
+        if (first || previous.dirt != vehicle.dirt)
+            native.Invoke(0x02A57428, result, car, vehicle.dirt);
+        if (first || previous.engine != vehicle.engine)
+            native.Invoke(0x0CAA42D0, result, car, unsigned(vehicle.engine), 1u);
+        if (first || previous.lights != vehicle.lights)
+            native.Invoke(0x71B81DE7, result, car, vehicle.lights ? 2u : 1u); // FORCE_CAR_LIGHTS
+        if (first || previous.siren != vehicle.siren)
+            native.Invoke(0x7781290F, result, car, unsigned(vehicle.siren));
+        const auto changed = (first ? 0 : previous.burstTyres) ^ vehicle.burstTyres;
+        if (replica.automobile && changed)
+        {
+            for (unsigned i = 0; i < 6; ++i)
+            {
+                const auto bit = 1u << i;
+                if (!(changed & bit)) continue;
+                native.Invoke(vehicle.burstTyres & bit ? 0x690D344F : 0x0FDA7965, result, car, i);
+            }
+        }
+        previous = vehicle;
+        replica.appearanceApplied = true;
         replica.revision = vehicle.revision;
     }
 
@@ -73,6 +96,30 @@ class RemoteVehicles
         if (!native.Invoke(0x43573596, result, replica.handle, rotation.x, rotation.y, rotation.z, rotation.w))
             native.Invoke(0x75E40528, result, replica.handle, std::fmod(state.rotation.fZ, 360.0f));
         replica.poseAt = now;
+    }
+
+    static void ApplyDriverControls(const Engine& engine, const NativeCall& native, void* vehicle,
+                                    Replica& replica, const VehicleState& state, ULONGLONG now)
+    {
+        const bool fresh = state.driverAt && now < state.driverAt + 300;
+        const VehicleControls controls = fresh ? state.controls : VehicleControls{};
+        if (fresh || replica.applyingControls)
+        {
+            engine.WriteVehicleControls(vehicle, controls.steering, controls.throttle, controls.brake);
+            engine.SteerVehicleWheels(vehicle, controls.steering);
+        }
+        replica.applyingControls = fresh;
+        if (!controls.horn)
+        {
+            replica.nextDriverHorn = 0;
+            return;
+        }
+        if (now >= replica.nextDriverHorn && now >= state.hornAt + state.hornDuration)
+        {
+            std::uint32_t result = 0;
+            native.Invoke(0x024859B5, result, replica.handle, 200u); // SOUND_CAR_HORN
+            replica.nextDriverHorn = now + 125;
+        }
     }
 
     static void Spawn(const NativeCall& native, const EntityPools& pools, Replica& replica, const VehicleState& state,
@@ -96,6 +143,7 @@ class RemoteVehicles
             return;
         }
         ReleaseModel(native, replica);
+        replica.appearanceApplied = false;
         native.Invoke(0x295C4C52, result, replica.handle, 1u); // FREEZE_CAR_POSITION
         replica.poseAt = 0;
         ApplyPose(native, replica, state, now);
@@ -129,9 +177,15 @@ public:
         {
             native.Invoke(0x295C4C52, result, previous, 1u);
             replicas.at(driven).poseAt = 0;
+            replicas.at(driven).appearanceApplied = false;
         }
         const auto next = HandleOf(id);
-        if (pools.ResolveVehicle(next)) native.Invoke(0x295C4C52, result, next, 0u);
+        if (auto* vehicle = pools.ResolveVehicle(next))
+        {
+            engine.WriteVehicleControls(vehicle, 0.0f, 0.0f, 0.0f);
+            native.Invoke(0x71B81DE7, result, next, 0u); // Restore the player's headlight controls.
+            native.Invoke(0x295C4C52, result, next, 0u);
+        }
         driven = id;
     }
 
@@ -166,22 +220,25 @@ public:
                 Replica replica;
                 replica.generation = state.generation;
                 replica.model = model;
+                replica.automobile = native.Invoke(0x6EA92FD5, available, replica.model) && available;
                 it = replicas.emplace(entry.first, replica).first;
             }
             auto& replica = it->second;
-            if (!pools.ResolveVehicle(replica.handle))
+            auto* vehicle = pools.ResolveVehicle(replica.handle);
+            if (!vehicle)
             {
                 replica.handle = 0;
                 Spawn(native, pools, replica, state, now);
             }
             else if (entry.first != driven)
             {
-                if (replica.revision != state.revision)
+                if (!replica.appearanceApplied || replica.revision != state.revision)
                 {
                     replica.poseUntil = now + 65;
                     ApplyState(native, replica, state);
                 }
                 if (!replica.poseAt || replica.poseAt < replica.poseUntil) ApplyPose(native, replica, state, now);
+                ApplyDriverControls(engine, native, vehicle, replica, state, now);
             }
             if (replica.handle && replica.hornRevision != state.hornRevision)
             {

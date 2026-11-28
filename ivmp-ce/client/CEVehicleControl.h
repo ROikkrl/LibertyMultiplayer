@@ -62,6 +62,18 @@ class VehicleControl
             frame.byteColors[3] = static_cast<unsigned char>(second);
         }
         const auto object = engine.Pools().ResolveVehicle(car);
+        if (object) frame.bLights = engine.VehicleHeadlights(object);
+        VehicleControls controls;
+        engine.ReadVehicleControls(object, controls.steering, controls.throttle, controls.brake);
+        if (native.Invoke(0x583A7A8B, result, player.id)) controls.horn = result != 0; // IS_PLAYER_PRESSING_HORN
+        controls.Write(frame.controlState);
+        std::uint32_t model = 0;
+        if (native.Invoke(0x5FF84497, result, car, &model) &&
+            native.Invoke(0x6EA92FD5, result, model) && result) // IS_THIS_MODEL_A_CAR
+        {
+            for (unsigned i = 0; i < 6; ++i)
+                if (native.Invoke(0x1DF623F9, result, car, i)) frame.bTyre[i] = result != 0;
+        }
         engine.ReadSpeed(object, Binding::GetMoveSpeed, frame.vecMoveSpeed.fX, frame.vecMoveSpeed.fY, frame.vecMoveSpeed.fZ);
         engine.ReadSpeed(object, Binding::GetTurnSpeed, frame.vecTurnSpeed.fX, frame.vecTurnSpeed.fY, frame.vecTurnSpeed.fZ);
     }

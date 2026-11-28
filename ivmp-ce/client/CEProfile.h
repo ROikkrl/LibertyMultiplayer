@@ -23,6 +23,9 @@ enum class Binding : std::size_t
     TurnSpeedColliderDispatch,
     SetWheelSteering,
     ReadWheelSuspensionInRenderer,
+    VehicleControlFields,
+    VehicleWheelArray,
+    VehicleLightFlags,
     Count
 };
 
@@ -54,6 +57,12 @@ constexpr Signature Signatures[] = {
     { "Angular velocity collider dispatch", 0x7260E4, "8B 10 57 8B C8 FF 92 B0 00 00 00" },
     { "CWheel::SetSteering", 0x6D05A0, "8B 81 3C 01 00 00 8B 91 64 01 00 00 89 81 4C 01 00 00" },
     { "Wheel suspension read in renderer", 0x6CF66C, "F3 0F 10 4F 78 76 54 0F 2F E5 72 0C" },
+    { "Vehicle steering, throttle and brake fields", 0x7ECD2C,
+        "F3 0F 10 44 24 1C F3 0F 11 86 88 10 00 00 F3 0F 10 44 24 24 F3 0F 11 86 78 10 00 00 F3 0F 10 44 24 14 5F F3 0F 11 86 7C 10 00 00" },
+    { "Vehicle wheel array and element size", 0x6498A5,
+        "33 C0 8B B7 84 0F 00 00 85 F6 7E 25 8B 5C 24 10 33 D2 3B C6 7D 0A 8B 8F 80 0F 00 00 03 CA EB 02 33 C9 39 19 74 13 40 81 C2 70 01 00 00" },
+    { "Vehicle headlight state and forced mode", 0x83418F,
+        "F6 87 15 0F 00 00 01 0F B6 C9 B8 01 00 00 00 0F 45 C8 8A 87 C2 10 00 00 24 03 3C 02" },
 };
 static_assert(sizeof(Signatures) / sizeof(Signatures[0]) == static_cast<std::size_t>(Binding::Count), "One signature per binding");
 

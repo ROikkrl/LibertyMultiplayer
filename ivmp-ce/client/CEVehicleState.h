@@ -71,15 +71,44 @@ struct VehicleQuaternion
     }
 };
 
+struct VehicleControls
+{
+    float steering = 0.0f, throttle = 0.0f, brake = 0.0f;
+    bool horn = false;
+
+    void Write(CControlState& input) const
+    {
+        const auto axis = [](float value) {
+            return static_cast<unsigned char>(128 + std::lround(std::fmax(0.0f, std::fmin(value, 1.0f)) * 127));
+        };
+        input.ucInVehicleMove[0] = axis(steering);
+        input.ucInVehicleMove[1] = axis(-steering);
+        input.ucInVehicleMove2[0] = input.ucInVehicleMove2[1] = 128;
+        input.ucInVehicleTriggers[0] = axis(brake);
+        input.ucInVehicleTriggers[1] = axis(throttle);
+        input.keys.bHorn = horn;
+    }
+
+    static VehicleControls Read(const CControlState& input)
+    {
+        const auto axis = [](unsigned char value) { return std::fmax(0.0f, (int(value) - 128) / 127.0f); };
+        return {axis(input.ucInVehicleMove[0]) - axis(input.ucInVehicleMove[1]),
+            axis(input.ucInVehicleTriggers[1]), axis(input.ucInVehicleTriggers[0]), input.IsUsingHorn()};
+    }
+};
+
 struct VehicleState
 {
     int model = -1;
     unsigned generation = 0, revision = 0, health = 0;
     unsigned hornDuration = 0, hornRevision = 0;
     ULONGLONG hornAt = 0;
+    ULONGLONG driverAt = 0;
     float petrol = 0.0f, dirt = 0.0f;
     CVector3 position, rotation, movement, spin;
     unsigned char colours[4]{};
+    VehicleControls controls;
+    unsigned char burstTyres = 0;
     bool engine = false, lights = false, siren = false;
 
     static bool Finite(const CVector3& value)
@@ -149,6 +178,13 @@ struct VehicleState
         if (!Finite(frame.vecPos) || !Finite(frame.vecRotation) || !Finite(frame.vecMoveSpeed) ||
             !Finite(frame.vecTurnSpeed) || !std::isfinite(frame.fPetrolHealth) ||
             !std::isfinite(frame.fDirtLevel) || lightByte > 1) return false;
+        unsigned char tyres = 0;
+        const auto tyreBytes = reinterpret_cast<const unsigned char*>(frame.bTyre);
+        for (unsigned i = 0; i < 6; ++i)
+        {
+            if (tyreBytes[i] > 1) return false;
+            tyres |= tyreBytes[i] << i;
+        }
         position = frame.vecPos;
         rotation = frame.vecRotation;
         movement = frame.vecMoveSpeed;
@@ -160,6 +196,9 @@ struct VehicleState
         engine = frame.bEngineStatus;
         lights = lightByte != 0;
         siren = frame.bSirenState;
+        controls = VehicleControls::Read(frame.controlState);
+        burstTyres = tyres;
+        driverAt = GetTickCount64();
         ++revision;
         return true;
     }

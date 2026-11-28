@@ -155,6 +155,9 @@ int main(int argc, char** argv)
         car.byteColors[3] = 77;
         car.bLights = true;
         car.bSirenState = true;
+        car.bTyre[0] = true;
+        car.bTyre[5] = true;
+        ivmp_ce::VehicleControls{0.5f, 1.0f, 0.25f, true}.Write(car.controlState);
         PassengerSyncData passenger{};
         passenger.byteSeatId = 1;
         vehiclesSynced = entered && Wait([&] {
@@ -168,10 +171,28 @@ int main(int argc, char** argv)
             return state.model == initial.model && state.revision && state.position.fX == car.vecPos.fX &&
                 state.rotation.fY == car.vecRotation.fY && state.health == car.uiHealth &&
                 state.colours[0] == 12 && state.colours[3] == 77 && state.lights && state.siren &&
+                state.burstTyres == 0x21 && state.controls.horn && state.controls.throttle == 1.0f &&
+                std::fabs(state.controls.steering - 0.5f) < 0.01f &&
+                std::fabs(state.controls.brake - 0.25f) < 0.01f &&
                 sessions[1].GetRemote(sessions[0].LocalId())->vehicle == id &&
                 sessions[0].GetRemote(sessions[1].LocalId())->vehicle == id &&
                 sessions[0].GetRemote(sessions[1].LocalId())->seat == 1;
         });
+        if (vehiclesSynced)
+        {
+            ivmp_ce::VehicleControls{-1.0f, 0.0f, 0.0f, false}.Write(car.controlState);
+            car.bTyre[0] = false;
+            car.bTyre[5] = false;
+            car.bLights = false;
+            vehiclesSynced = Wait([&] {
+                sessions[0].SendDriver(id, car);
+                pump();
+                const auto& state = sessions[1].Vehicles().Entries().at(id);
+                return state.controls.steering == -1.0f && !state.controls.horn &&
+                    state.controls.throttle == 0.0f && state.controls.brake == 0.0f &&
+                    !state.lights && !state.burstTyres;
+            });
+        }
         if (vehiclesSynced)
         {
             sessions[1].VehicleTransition(VEHICLE_EXIT_COMPLETE, id, 1);
