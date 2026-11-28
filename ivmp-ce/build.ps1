@@ -24,4 +24,8 @@ python (Join-Path $PSScriptRoot 'tools/prepare.py') $Checkout
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $solution = Join-Path $Checkout 'IVMP.sln'
 & $MSBuild $solution '/m' '/verbosity:minimal' "/p:Configuration=$Configuration" '/p:Platform=Win32' "/p:PlatformToolset=$Toolset" '/p:WindowsTargetPlatformVersion=10.0'
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$binary = Join-Path $Checkout 'Binary'
+$server = Join-Path $Checkout "FreeRoam-$Configuration"
+python (Join-Path $PSScriptRoot 'tools/stage_server.py') $binary $server --configuration $Configuration
 exit $LASTEXITCODE
