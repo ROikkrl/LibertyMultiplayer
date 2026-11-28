@@ -62,7 +62,7 @@ python ivmp-ce/tools/prepare.py work/ivmp-ce-upstream
 
 Для сборки решения нужны MSBuild, x86 C++ Build Tools и Windows SDK. Решение собрано в конфигурации Release Win32 с MSVC v143 и Windows SDK 10.0.26100.0. Сервер запустил штатный сценарий, ответил на локальные UDP-запросы и подтвердил вход двух тестовых клиентов сообщениями `JoinedGame`. [Установка MSVC Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc)
 
-После сборки отдельный сервер доступен в `work/ivmp-ce-upstream/FreeRoam-Release`. Запустите в этой папке `ivmp-svr.exe`. При обновлении серверных файлов сборка сохраняет существующий `settings.xml`.
+После сборки отдельный сервер доступен в `work/ivmp-ce-upstream/FreeRoam-Release`. Запустите в этой папке `ivmp-svr.exe`. При обновлении сборка сохраняет сетевые настройки и заменяет список сценариев и ресурсов в `settings.xml` на `freeroam.nut`.
 
 ## Проверка входа и синхронизации двух клиентов
 
