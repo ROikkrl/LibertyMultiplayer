@@ -15,7 +15,7 @@ class RemoteVehicles
         std::uint32_t handle = 0, model = 0;
         ULONGLONG nextSpawn = 0, poseAt = 0, poseUntil = 0;
         CVector3 position;
-        float heading = 0.0f;
+        VehicleQuaternion rotation;
         bool requested = false;
     };
     static constexpr unsigned Limit = 24;
@@ -66,11 +66,12 @@ class RemoteVehicles
         const float blend = now >= replica.poseUntil ? 1.0f
             : static_cast<float>(elapsed) / static_cast<float>(replica.poseUntil - replica.poseAt);
         replica.position = replica.position + delta * blend;
-        const float target = std::fmod(state.rotation.fZ, 360.0f);
-        replica.heading = std::fmod(replica.heading + std::remainder(target - replica.heading, 360.0f) * blend + 360.0f, 360.0f);
+        replica.rotation.Interpolate(VehicleQuaternion::FromRotation(state.rotation), blend);
         std::uint32_t result = 0;
         native.Invoke(0x12D64378, result, replica.handle, replica.position.fX, replica.position.fY, replica.position.fZ);
-        native.Invoke(0x75E40528, result, replica.handle, replica.heading); // SET_CAR_HEADING
+        const auto& rotation = replica.rotation;
+        if (!native.Invoke(0x43573596, result, replica.handle, rotation.x, rotation.y, rotation.z, rotation.w))
+            native.Invoke(0x75E40528, result, replica.handle, std::fmod(state.rotation.fZ, 360.0f));
         replica.poseAt = now;
     }
 

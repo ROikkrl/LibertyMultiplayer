@@ -9,6 +9,68 @@
 
 namespace ivmp_ce
 {
+struct VehicleQuaternion
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f, w = 1.0f;
+
+    static VehicleQuaternion FromRotation(const CVector3& angles)
+    {
+        constexpr float halfRadians = 0.00872664625997f;
+        const float a = std::remainder(angles.fX, 360.0f) * halfRadians;
+        const float b = std::remainder(angles.fY, 360.0f) * halfRadians;
+        const float c = std::remainder(angles.fZ, 360.0f) * halfRadians;
+        const float sx = std::sin(a), cx = std::cos(a);
+        const float sy = std::sin(b), cy = std::cos(b);
+        const float sz = std::sin(c), cz = std::cos(c);
+        return {sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz,
+            cx * cy * sz - sx * sy * cz, cx * cy * cz + sx * sy * sz};
+    }
+
+    bool ReadRotation(CVector3& angles) const
+    {
+        constexpr float degrees = 57.2957795131f;
+        const auto lengthSquared = x * x + y * y + z * z + w * w;
+        if (!std::isfinite(lengthSquared) || lengthSquared < 0.5f || lengthSquared > 1.5f) return false;
+        const float rightX = lengthSquared - 2.0f * (y * y + z * z);
+        const float rightY = 2.0f * (x * y + w * z);
+        const float rightZ = 2.0f * (x * z - w * y);
+        const float sideways = rightZ / lengthSquared;
+        // The original IV:MP wire angles are derived from the right,
+        // forward and up vectors, including its choice at a vertical pose.
+        if (std::fabs(sideways) >= 0.999999f)
+        {
+            const float forwardX = 2.0f * (x * y - w * z);
+            const float forwardY = lengthSquared - 2.0f * (x * x + z * z);
+            angles = CVector3(-std::copysign(1.0f, sideways) * std::atan2(forwardX, forwardY) * degrees,
+                              -std::copysign(90.0f, sideways), 0.0f);
+        }
+        else
+        {
+            const float forwardZ = 2.0f * (y * z + w * x);
+            const float upZ = lengthSquared - 2.0f * (x * x + y * y);
+            angles = CVector3(std::atan2(forwardZ, upZ) * degrees, -std::asin(sideways) * degrees,
+                              std::atan2(rightY, rightX) * degrees);
+        }
+        return true;
+    }
+
+    void Interpolate(const VehicleQuaternion& target, float blend)
+    {
+        const float dot = x * target.x + y * target.y + z * target.z + w * target.w;
+        const float targetWeight = std::copysign(blend, dot);
+        const float currentWeight = 1.0f - blend;
+        x = x * currentWeight + target.x * targetWeight;
+        y = y * currentWeight + target.y * targetWeight;
+        z = z * currentWeight + target.z * targetWeight;
+        w = w * currentWeight + target.w * targetWeight;
+        const float inverseLength = 1.0f / std::sqrt(x * x + y * y + z * z + w * w);
+        x *= inverseLength;
+        y *= inverseLength;
+        z *= inverseLength;
+        w *= inverseLength;
+    }
+};
+
 struct VehicleState
 {
     int model = -1;

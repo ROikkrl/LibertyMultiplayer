@@ -192,7 +192,7 @@ class SessionRuntime
             vehicleControl.ApplyCommand(engine, player, session, vehicles, now);
             const bool down = (GetAsyncKeyState('G') & 0x8000) != 0;
             if (down && !passengerDown && IsGameForeground())
-                vehicleControl.EnterNearestPassengerSeat(engine, player, session, vehicles);
+                vehicleControl.UsePassengerSeat(engine, player, session, vehicles);
             passengerDown = down;
         }
         if (renderPeers) actors.Tick(engine, session, vehicles, player, now);

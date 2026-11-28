@@ -43,6 +43,9 @@ class VehicleControl
         for (unsigned i = 0; i != 4; ++i) frame.byteColors[i] = baseline.colours[i];
         native.Invoke(0x2D432EAB, result, car, &frame.vecPos.fX, &frame.vecPos.fY, &frame.vecPos.fZ);
         native.Invoke(0x46803CFA, result, car, &frame.vecRotation.fZ);
+        VehicleQuaternion rotation;
+        if (native.Invoke(0x6C5871D6, result, car, &rotation.x, &rotation.y, &rotation.z, &rotation.w))
+            rotation.ReadRotation(frame.vecRotation); // GET_VEHICLE_QUATERNION
         native.Invoke(0x4D417CD3, result, car, &frame.uiHealth);
         if (native.Invoke(0x2C835642, result, car))
             std::memcpy(&frame.fPetrolHealth, &result, sizeof(result));
@@ -64,12 +67,17 @@ class VehicleControl
     }
 
 public:
-    void EnterNearestPassengerSeat(const Engine& engine, const LocalPlayer& player, const Session& session,
-                                   const RemoteVehicles& vehicles)
+    void UsePassengerSeat(const Engine& engine, const LocalPlayer& player, const Session& session,
+                          const RemoteVehicles& vehicles)
     {
-        if (player.vehicle) return;
         const NativeCall native(engine);
         std::uint32_t result = 0;
+        if (player.vehicle)
+        {
+            if (confirmed && seat && vehicles.IdOf(player.vehicle) == current)
+                native.Invoke(0x6B85214E, result, player.ped, player.vehicle); // TASK_LEAVE_CAR
+            return;
+        }
         if (!native.Invoke(0x5C8C2E39, result, player.ped) || result) return; // IS_CHAR_GETTING_IN_TO_A_CAR
         const auto pools = engine.Pools();
         const CVector3 local(player.x, player.y, player.z);
@@ -77,7 +85,7 @@ public:
         std::uint32_t selectedCar = 0, selectedSeat = 0;
         for (const auto& entry : session.Vehicles().Entries())
         {
-            auto distance = (entry.second.position - local).Length();
+            const auto distance = (entry.second.position - local).Length();
             if (distance >= nearest) continue;
             const auto car = vehicles.HandleOf(entry.first);
             std::uint32_t capacity = 0;

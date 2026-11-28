@@ -13,6 +13,27 @@ namespace
 using ivmp_ce::Session;
 Session sessions[2];
 
+bool SameRotation(const ivmp_ce::VehicleQuaternion& a, const ivmp_ce::VehicleQuaternion& b)
+{
+    return std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) > 0.9999f;
+}
+
+bool TestVehicleRotation()
+{
+    using ivmp_ce::VehicleQuaternion;
+    for (const auto angles : {CVector3(11.0f, -34.0f, 217.0f), CVector3(32.0f, 90.0f, 132.0f),
+                              CVector3(32.0f, -90.0f, 132.0f), CVector3(170.0f, 0.0f, 180.0f)})
+    {
+        const auto rotation = VehicleQuaternion::FromRotation(angles);
+        CVector3 decoded;
+        if (!rotation.ReadRotation(decoded) || !SameRotation(rotation, VehicleQuaternion::FromRotation(decoded)))
+            return false;
+    }
+    auto halfway = VehicleQuaternion::FromRotation(CVector3(0.0f, 0.0f, 179.0f));
+    halfway.Interpolate(VehicleQuaternion::FromRotation(CVector3(0.0f, 0.0f, -179.0f)), 0.5f);
+    return SameRotation(halfway, VehicleQuaternion::FromRotation(CVector3(0.0f, 0.0f, 180.0f)));
+}
+
 void HandleFirst(CPacket* packet) { if (packet) sessions[0].Handle(*packet); }
 void HandleSecond(CPacket* packet) { if (packet) sessions[1].Handle(*packet); }
 
@@ -49,6 +70,11 @@ int main(int argc, char** argv)
     if (port <= 0 || port > 65535 || *end || (argc != 2 && !testVehicles))
     {
         std::fputs("Usage: ivmp-ce-peers.exe local-server-port [--vehicles]\n", stderr);
+        return 2;
+    }
+    if (testVehicles && !TestVehicleRotation())
+    {
+        std::fputs("IV:MP vehicle rotation did not round-trip.\n", stderr);
         return 2;
     }
 
