@@ -8,7 +8,6 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
-from niko_assets import stage_niko
 
 
 SUPPORTED_VERSION = (1, 2, 0, 59)
@@ -71,10 +70,24 @@ def ensure_vc_runtime(game, redistributable):
         return all((wow64 / name).is_file() or (game / name).is_file() for name in components)
 
     if not available():
-        result = subprocess.run([str(redistributable), "/install", "/passive", "/norestart"],
-                                check=False)
+        result = run_redistributable(redistributable, "/install", "/passive", "/norestart")
         if not available():
             raise ValueError(f"Visual C++ x86 не установлен. Код установщика: {result.returncode}.")
+
+
+def run_redistributable(executable, *arguments):
+    try:
+        return subprocess.run([str(executable), *arguments], check=False)
+    except OSError as error:
+        if error.winerror != 740:
+            raise
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return subprocess.run([
+        str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+        "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath $env:LIBERTY_REDIST_PATH "
+        "-ArgumentList $env:LIBERTY_REDIST_ARGS -Verb RunAs -PassThru -Wait; exit $p.ExitCode",
+    ], env={**os.environ, "LIBERTY_REDIST_PATH": str(executable),
+            "LIBERTY_REDIST_ARGS": subprocess.list2cmdline(arguments)}, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def replace_file(source, target):
@@ -148,6 +161,8 @@ def unpack_radio_patch(archive_path, game, staging):
 
 
 def install(selected, bundle, radio_patch=None):
+    from niko_assets import stage_niko
+
     game = locate_game(selected)
     ensure_game_closed()
     payload = bundle / "game"
@@ -176,7 +191,10 @@ def install_files(game, bundle, files):
         target = game / relative
         if not target.resolve().is_relative_to(game):
             raise ValueError(f"Путь установки выходит за пределы GTA IV: {relative}")
-        if not target.is_file() or not filecmp.cmp(source, target, shallow=False):
+        if source is None:
+            if target.is_file():
+                changes.append((source, relative, target))
+        elif not target.is_file() or not filecmp.cmp(source, target, shallow=False):
             changes.append((source, relative, target))
     # Back up every existing file before making changes to the game.
     backup = None
@@ -193,7 +211,10 @@ def install_files(game, bundle, files):
     try:
         for source, relative, target in changes:
             target.parent.mkdir(parents=True, exist_ok=True)
-            replace_file(source, target)
+            if source is None:
+                target.unlink()
+            else:
+                replace_file(source, target)
             applied.append((relative, target))
     except OSError as error:
         rollback_errors = []

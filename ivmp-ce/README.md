@@ -22,6 +22,10 @@
 
 ## Настройка тестовой сессии
 
+В Windows x64 запустите `LibertyMultiplayer-IVMP-CE-Launcher-Windows-x64.exe`, укажите адрес сервера, порт и ник, затем выберите папку GTA IV. Лаунчер проверяет Steam Complete Edition 1.2.0.59, устанавливает мод, ASI-загрузчик и зависимости. Для переустановки нажмите «Установить / обновить мод». Установщик сохраняет копии заменяемых файлов в папке игры. При отсутствии старой библиотеки DirectX первый запуск установки скачивает пакет Microsoft.
+
+Лаунчер собран как x64 EXE. ASI и DLL в каталоге игры собраны как x86 для 32-битного процесса GTA IV.
+
 В тестовом запуске ASI-загрузчик загружает собранный `Client.Core.dll` под именем `IVMP.CE.asi`. Положите `ivmp-ce.ini`, `bass.dll` и собранную `Network.Core.dll` рядом с `GTAIV.exe`. После загрузки сохранения в основной кампании F9 подключает и отключает клиент. Для автоматического подключения укажите `auto_connect=1`.
 
 ```ini
@@ -65,6 +69,12 @@ python ivmp-ce/tools/prepare.py work/ivmp-ce-upstream
 Для сборки решения нужны MSBuild, x86 C++ Build Tools и Windows SDK. Решение собрано в конфигурации Release Win32 с MSVC v143 и Windows SDK 10.0.26100.0. Сервер запустил штатный сценарий, ответил на локальные UDP-запросы и подтвердил вход двух тестовых клиентов сообщениями `JoinedGame`. [Установка MSVC Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc)
 
 После сборки отдельный сервер доступен в `work/ivmp-ce-upstream/FreeRoam-Release`. Запустите в этой папке `ivmp-svr.exe`. При обновлении сборка сохраняет сетевые настройки и заменяет список сценариев и ресурсов в `settings.xml` на `freeroam.nut`.
+
+Для сборки установщика используйте 64-битный Python с PyInstaller и передайте пути к 32-битному Ultimate ASI Loader, его лицензии и установщику Microsoft Visual C++ x86.
+
+```powershell
+python ivmp-ce/tools/build_launcher.py work/ivmp-ce-upstream/Binary --loader dinput8.dll --loader-license Ultimate-ASI-Loader-LICENSE.txt --vc-redist vc_redist.x86.exe
+```
 
 ## Проверка входа и синхронизации двух клиентов
 
