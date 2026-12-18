@@ -37,11 +37,16 @@ def update_settings(settings):
         temporary.unlink(missing_ok=True)
 
 
-def stage(binary, destination, configuration):
+def stage(binary, destination, configuration, platform="windows"):
     suffix = ".Debug" if configuration == "Debug" else ""
-    binaries = [binary / f"ivmp-svr{suffix}.exe",
-                binary / f"Server.Core{suffix}.dll",
-                binary / f"Network.Core{suffix}.dll"]
+    if platform == "linux":
+        if configuration != "Release":
+            raise ValueError("The Linux build produces Release binaries.")
+        binaries = [binary / name for name in ("ivmp-svr", "Server.Core.so", "Network.Core.so")]
+    else:
+        binaries = [binary / f"ivmp-svr{suffix}.exe",
+                    binary / f"Server.Core{suffix}.dll",
+                    binary / f"Network.Core{suffix}.dll"]
     for path in binaries:
         if not path.is_file():
             raise FileNotFoundError(f"Missing server build output: {path}")
@@ -64,8 +69,9 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, help="IV:MP build's Binary directory")
     parser.add_argument("destination", type=Path, help="Separate Free Roam server directory")
     parser.add_argument("--configuration", choices=("Release", "Debug"), default="Release")
+    parser.add_argument("--platform", choices=("windows", "linux"), default="windows")
     args = parser.parse_args()
     try:
-        stage(args.binary.resolve(), args.destination.resolve(), args.configuration)
+        stage(args.binary.resolve(), args.destination.resolve(), args.configuration, args.platform)
     except (OSError, ValueError, ET.ParseError) as error:
         parser.exit(1, f"{error}\n")

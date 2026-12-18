@@ -70,6 +70,28 @@ python ivmp-ce/tools/prepare.py work/ivmp-ce-upstream
 
 После сборки отдельный сервер доступен в `work/ivmp-ce-upstream/FreeRoam-Release`. Запустите в этой папке `ivmp-svr.exe`. При обновлении сборка сохраняет сетевые настройки и заменяет список сценариев и ресурсов в `settings.xml` на `freeroam.nut`.
 
+## Сервер на Ubuntu 22.04
+
+Сервер использует 32-битные библиотеки на Ubuntu 22.04 amd64. Для готового архива установите зависимости и запустите `ivmp-svr` из распакованной папки.
+
+```bash
+sudo apt install libc6-i386 lib32stdc++6
+./ivmp-svr
+```
+
+Для игры с друзьями укажите IP интерфейса сервера или `0.0.0.0` в параметре `hostaddress` файла `settings.xml`. По умолчанию игра принимает соединения на UDP 9999, а проверка сервера в лаунчере использует UDP 10136. Для закрытой сессии задайте `password` в том же файле.
+
+Для сборки из исходников на Ubuntu 22.04 установите компилятор с поддержкой x86 и запустите скрипт.
+
+```bash
+sudo apt install g++-multilib make git python3
+bash ivmp-ce/build-server-linux.sh work/ivmp-ce-ubuntu
+```
+
+Готовый сервер появится в папке `work/ivmp-ce-ubuntu/FreeRoam-Ubuntu22.04`.
+
+## Сборка лаунчера
+
 Для сборки установщика используйте 64-битный Python с PyInstaller и передайте пути к 32-битному Ultimate ASI Loader, его лицензии и установщику Microsoft Visual C++ x86.
 
 ```powershell

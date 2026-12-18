@@ -457,6 +457,76 @@ index 6d47327..4fa508d 100644
  
  	// Delete the packet
  	SAFE_DELETE(pPacket);
+diff --git a/Server/Core/CActorManager.cpp b/Server/Core/CActorManager.cpp
+index 1881784..fc436d8 100644
+--- a/Server/Core/CActorManager.cpp
++++ b/Server/Core/CActorManager.cpp
+@@ -178,7 +178,7 @@ String CActorManager::GetActorName(EntityId actorId)
+ 	if(m_bActive[actorId])
+ 		return m_Actors[actorId].strName;
+ 	
+-	return false;
++	return String();
+ }
+ 
+ void CActorManager::HandleClientJoin(EntityId playerId)
+diff --git a/Server/Core/CQuery.cpp b/Server/Core/CQuery.cpp
+index 979dad1..5b2c5a0 100644
+--- a/Server/Core/CQuery.cpp
++++ b/Server/Core/CQuery.cpp
+@@ -360,7 +360,7 @@ String CQuery::GetRuleValue(String strRule)
+ 
+ 	// Does the rule not already exist?
+ 	if(!pRule)
+-		return false;
++		return String();
+ 
+ 	return pRule->strValue;
+ }
+diff --git a/Server/Core/ModuleNatives/VehicleModuleNatives.cpp b/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
+index 48691e9..99dae2d 100644
+--- a/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
++++ b/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
+@@ -403,7 +403,7 @@ namespace Modules
+ 			return occupants;
+ 		}
+ 
+-		return false;
++		return nullptr;
+ 	}
+ 	/*
+ 	// getVehicleOccupants(vehicleid)
+diff --git a/Server/Launcher/Main.cpp b/Server/Launcher/Main.cpp
+index 76969c4..0515d4c 100644
+--- a/Server/Launcher/Main.cpp
++++ b/Server/Launcher/Main.cpp
+@@ -60,7 +60,8 @@ void InputThread(CThread * pCreator)
+ 	{
+ 		// Wait for input from the console
+ 		// TODO: Make non-blocking
+-		fgets(szInputBuffer, sizeof(szInputBuffer), stdin);
++		if(!fgets(szInputBuffer, sizeof(szInputBuffer), stdin))
++			break;
+ 
+ 		// Do we have anything in the input?
+ 		if(szInputBuffer[0] != '\n')
+@@ -74,13 +75,9 @@ void InputThread(CThread * pCreator)
+ 			// Is this the last of the input?
+ 			if(strInputString[sLength - 1] == '\n')
+ 			{
+-#ifdef WIN32
+-				// Replace '\n' with '\0'
+-				strInputString.Truncate(sLength - 1);
+-#else
+-				// Replace '\r\n' with '\0'
+-				strInputString.Truncate(sLength - 2);
+-#endif
++				// Accept either LF or CRLF, including when started by a service.
++				const bool hasCarriageReturn = sLength >= 2 && strInputString[sLength - 2] == '\r';
++				strInputString.Truncate(sLength - (hasCarriageReturn ? 2 : 1));
+ 
+ 				// Add the input string to the server core console input queue
+ 				g_pServer->AddToInputQueue(strInputString);
 diff --git a/Shared/CEvents.h b/Shared/CEvents.h
 index 6e9026a..61086d7 100644
 --- a/Shared/CEvents.h
