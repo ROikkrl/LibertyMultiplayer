@@ -1,0 +1,608 @@
+diff --git a/Client/Core/CGame.cpp b/Client/Core/CGame.cpp
+index 92ce546..58382d8 100644
+--- a/Client/Core/CGame.cpp
++++ b/Client/Core/CGame.cpp
+@@ -255,8 +255,20 @@ void CGame::Initialize()
+ 	}
+ }
+ 
++void CGame::RefreshCompleteEditionPools()
++{
++    if (!m_pPools) m_pPools = new CPools();
++    m_pPools->Initialize();
++}
++
+ void CGame::Shutdown()
+ {
++    if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++    {
++        SAFE_DELETE(m_pPools);
++        return;
++    }
++
+ 	// Shutdown our game class instances
+ 	SAFE_DELETE(m_pWorld);
+ 	SAFE_DELETE(m_pWeather);
+diff --git a/Client/Core/CGame.h b/Client/Core/CGame.h
+index 049d8bd..181b107 100644
+--- a/Client/Core/CGame.h
++++ b/Client/Core/CGame.h
+@@ -100,6 +100,7 @@ public:
+ 	static DWORD           GetTime();
+ 	static void            UnprotectMemory();
+ 	static void            Initialize();
++	static void            RefreshCompleteEditionPools();
+ 	static void            Shutdown();
+ 	static bool            IsMenuActive();
+ 	static void            SetTime(int uHour, int uMinute);
+diff --git a/Client/Core/COffsets.cpp b/Client/Core/COffsets.cpp
+index 9dc6716..f78d764 100644
+--- a/Client/Core/COffsets.cpp
++++ b/Client/Core/COffsets.cpp
+@@ -9,6 +9,7 @@
+ //==============================================================================
+ 
+ #include "COffsets.h"
++#include "CompleteEdition/CEBindings.h"
+ 
+ eGameVersion COffsets::m_GameVersion = GAME_VERSION_UNKNOWN;
+ 
+@@ -224,6 +225,28 @@ unsigned int COffsets::FUNC_CPedWeapons__RemoveAllWeapons = 0;
+ void COffsets::Init(unsigned int uiBase)
+ {
+ 	m_GameVersion = GAME_VERSION_UNKNOWN;
++	const auto module = GetModuleHandleW(nullptr);
++	const auto image = reinterpret_cast<const std::uint8_t*>(module);
++	if (ivmp_ce::IsCompleteEditionBuild(ivmp_ce::PeHeader(image)))
++	{
++		const auto engine = ivmp_ce::ResolveLoadedModule(module);
++		const auto pools = engine.Pools();
++		if (pools)
++		{
++			m_GameVersion = GAME_VERSION_CE_12059;
++			FUNC_ScrVM__FindNativeAddress = static_cast<unsigned int>(engine.Address(ivmp_ce::Binding::FindNative));
++			FUNC_GetRunningScriptThread = static_cast<unsigned int>(engine.Address(ivmp_ce::Binding::ActiveScriptThread));
++			FUNC_CPhysical__GetMoveSpeed = static_cast<unsigned int>(engine.Address(ivmp_ce::Binding::GetMoveSpeed));
++			FUNC_CPhysical__SetMoveSpeed = static_cast<unsigned int>(engine.Address(ivmp_ce::Binding::SetMoveSpeed));
++			FUNC_CPhysical__GetTurnSpeed = static_cast<unsigned int>(engine.Address(ivmp_ce::Binding::GetTurnSpeed));
++			FUNC_CPhysical__SetTurnSpeed = static_cast<unsigned int>(engine.Address(ivmp_ce::Binding::SetTurnSpeed));
++			VAR_PedPool = reinterpret_cast<unsigned int>(pools.peds);
++			VAR_VehiclePool = reinterpret_cast<unsigned int>(pools.vehicles);
++			FUNC_CPool__AtHandle = reinterpret_cast<unsigned int>(pools.lookup);
++			FUNC_CPool__HandleOf = reinterpret_cast<unsigned int>(pools.encode);
++		}
++		return;
++	}
+ 	unsigned int * uiTestAddr = (unsigned int *)(uiBase + 0x608C34);
+ 
+ 	switch(*uiTestAddr)
+diff --git a/Client/Core/COffsets.h b/Client/Core/COffsets.h
+index 846101b..fe23e94 100644
+--- a/Client/Core/COffsets.h
++++ b/Client/Core/COffsets.h
+@@ -20,6 +20,7 @@ enum eGameVersion
+ 	GAME_VERSION_5,       // 1.0.0.4
+ 	GAME_VERSION_6,       // 1.0.6.0
+ 	GAME_VERSION_7,       // 1.0.7.0
++	GAME_VERSION_CE_12059, // Steam Complete Edition, bindings under development
+ };
+ 
+ class COffsets
+diff --git a/Client/Core/CPools.cpp b/Client/Core/CPools.cpp
+index 207cab5..42a690a 100644
+--- a/Client/Core/CPools.cpp
++++ b/Client/Core/CPools.cpp
+@@ -20,6 +20,9 @@ CPools::CPools()
+ 	// Clear our custom checkpoint array
+ 	memset(&m_checkpoints, 0, sizeof(m_checkpoints));
+ 
++	if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++		return;
++
+ 	// Modify checkpoint rendering to use our custom array
+ 	/*
+ 	VAR_RenderCheckpoints_FirstCP                   = (uiBase +  0x855966);
+@@ -73,6 +76,20 @@ void CPools::SetVehicleStructPoolLimit(BYTE byteLimit)
+ 
+ void CPools::Initialize()
+ {
++    if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++    {
++        auto pedPool = *reinterpret_cast<IVPool**>(COffsets::VAR_PedPool);
++        auto vehiclePool = *reinterpret_cast<IVPool**>(COffsets::VAR_VehiclePool);
++
++        // The engine owns both pools. Keep existing wrappers when the game
++        // reloads and refresh their pointers to the active pools.
++        if (!m_pPedPool) m_pPedPool = new CIVPool<IVPed>();
++        if (!m_pVehiclePool) m_pVehiclePool = new CIVPool<IVVehicle>();
++        m_pPedPool->SetPool(pedPool);
++        m_pVehiclePool->SetPool(vehiclePool);
++        return;
++    }
++
+     // Initialize game pools
+     m_pPedPool = new CIVPool<IVPed>(*(IVPool **)COffsets::VAR_PedPool);
+     m_pVehiclePool = new CIVPool<IVVehicle>(*(IVPool **)COffsets::VAR_VehiclePool);
+diff --git a/Client/Core/Client.Core.vcxproj b/Client/Core/Client.Core.vcxproj
+index 775d25e..2d6c7b3 100644
+--- a/Client/Core/Client.Core.vcxproj
++++ b/Client/Core/Client.Core.vcxproj
+@@ -161,6 +161,18 @@
+     <ClInclude Include="CGameFileChecker.h" />
+     <ClInclude Include="CModelManager.h" />
+     <ClInclude Include="COffsets.h" />
++    <ClInclude Include="CompleteEdition\CEProfile.h" />
++    <ClInclude Include="CompleteEdition\CEBindings.h" />
++    <ClInclude Include="CompleteEdition\CEFrame.h" />
++    <ClInclude Include="CompleteEdition\CELocalPlayer.h" />
++    <ClInclude Include="CompleteEdition\CENativeCall.h" />
++    <ClInclude Include="CompleteEdition\CERemoteActors.h" />
++    <ClInclude Include="CompleteEdition\CEPlayerSlots.h" />
++    <ClInclude Include="CompleteEdition\CEVehicleState.h" />
++    <ClInclude Include="CompleteEdition\CERemoteVehicles.h" />
++    <ClInclude Include="CompleteEdition\CEVehicleControl.h" />
++    <ClInclude Include="CompleteEdition\CESession.h" />
++    <ClInclude Include="CompleteEdition\CESessionRuntime.h" />
+     <ClInclude Include="CPools.h" />
+     <ClInclude Include="Indicators.h" />
+     <ClInclude Include="IV\CIVCam.h" />
+diff --git a/Client/Core/IV/CIVPhysical.cpp b/Client/Core/IV/CIVPhysical.cpp
+index 31c8920..68ec6ee 100644
+--- a/Client/Core/IV/CIVPhysical.cpp
++++ b/Client/Core/IV/CIVPhysical.cpp
+@@ -11,6 +11,7 @@
+ #include "../CGame.h"
+ #include <CLogFile.h>
+ #include "../COffsets.h"
++#include "../CompleteEdition/CEBindings.h"
+ 
+ CIVPhysical::CIVPhysical() : CIVDynamicEntity()
+ {
+@@ -43,6 +44,12 @@ void CIVPhysical::SetMoveSpeed(const CVector3& vecMoveSpeed)
+ 
+ 	if(pPhysical)
+ 	{
++		if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++		{
++			const ivmp_ce::Engine engine{ reinterpret_cast<const std::uint8_t*>(GetModuleHandleW(nullptr)) };
++			engine.WriteSpeed(pPhysical, ivmp_ce::Binding::SetMoveSpeed, vecMoveSpeed.fX, vecMoveSpeed.fY, vecMoveSpeed.fZ);
++			return;
++		}
+ 		const CVector3 * pVecMoveSpeed = &vecMoveSpeed;
+ 		_asm
+ 		{
+@@ -59,6 +66,12 @@ void CIVPhysical::GetMoveSpeed(CVector3& vecMoveSpeed)
+ 
+ 	if(pPhysical)
+ 	{
++		if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++		{
++			const ivmp_ce::Engine engine{ reinterpret_cast<const std::uint8_t*>(GetModuleHandleW(nullptr)) };
++			engine.ReadSpeed(pPhysical, ivmp_ce::Binding::GetMoveSpeed, vecMoveSpeed.fX, vecMoveSpeed.fY, vecMoveSpeed.fZ);
++			return;
++		}
+ 		CVector3 * pVecMoveSpeed = &vecMoveSpeed;
+ 		_asm
+ 		{
+@@ -75,6 +88,12 @@ void CIVPhysical::SetTurnSpeed(const CVector3& vecTurnSpeed)
+ 
+ 	if(pPhysical)
+ 	{
++		if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++		{
++			const ivmp_ce::Engine engine{ reinterpret_cast<const std::uint8_t*>(GetModuleHandleW(nullptr)) };
++			engine.WriteSpeed(pPhysical, ivmp_ce::Binding::SetTurnSpeed, vecTurnSpeed.fX, vecTurnSpeed.fY, vecTurnSpeed.fZ);
++			return;
++		}
+ 		const CVector3 * pVecTurnSpeed = &vecTurnSpeed;
+ 		_asm
+ 		{
+@@ -91,6 +110,12 @@ void CIVPhysical::GetTurnSpeed(CVector3& vecTurnSpeed)
+ 
+ 	if(pPhysical)
+ 	{
++		if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++		{
++			const ivmp_ce::Engine engine{ reinterpret_cast<const std::uint8_t*>(GetModuleHandleW(nullptr)) };
++			engine.ReadSpeed(pPhysical, ivmp_ce::Binding::GetTurnSpeed, vecTurnSpeed.fX, vecTurnSpeed.fY, vecTurnSpeed.fZ);
++			return;
++		}
+ 		CVector3 * pVecTurnSpeed = &vecTurnSpeed;
+ 		_asm
+ 		{
+diff --git a/Client/Core/IV/CIVPool.h b/Client/Core/IV/CIVPool.h
+index 843d488..9013cf0 100644
+--- a/Client/Core/IV/CIVPool.h
++++ b/Client/Core/IV/CIVPool.h
+@@ -60,7 +60,7 @@ public:
+ 	{
+ 		T * pObject = NULL;
+ 
+-		if(m_pPool)
++		if(m_pPool && COffsets::FUNC_CPool__Allocate)
+ 		{
+ 			IVPool * pPool = m_pPool;
+ 			_asm
+@@ -140,7 +140,7 @@ public:
+ 
+ 	void Release(T * pObject)
+ 	{
+-		if(m_pPool)
++		if(m_pPool && COffsets::FUNC_CPool__Release)
+ 		{
+ 			IVPool * pPool = m_pPool;
+ 			_asm
+diff --git a/Client/Core/IVCommon.h b/Client/Core/IVCommon.h
+index 1170246..e6e0585 100644
+--- a/Client/Core/IVCommon.h
++++ b/Client/Core/IVCommon.h
+@@ -12,7 +12,7 @@
+ 
+ #include <Common.h>
+ 
+-#define PAD(prefix, name, size) BYTE prefix##_##name##[size]
++#define PAD(prefix, name, size) BYTE prefix##_##name[size]
+ 
+ template <typename T>
+ struct CSimpleCollection
+diff --git a/Client/Core/Main.cpp b/Client/Core/Main.cpp
+index eca31da..dd067b4 100644
+--- a/Client/Core/Main.cpp
++++ b/Client/Core/Main.cpp
+@@ -10,9 +10,43 @@
+ #include <windows.h>
+ #include <Common.h>
+ #include "CClient.h"
++#include "COffsets.h"
++#include "CGame.h"
++#include "CompleteEdition/CEFrame.h"
++#include "CompleteEdition/CESessionRuntime.h"
+ 
+ CClient * g_pClient = NULL;
+ 
++namespace
++{
++void OnCompleteEditionFrame(const ivmp_ce::Engine& engine)
++{
++    const auto now = GetTickCount64();
++    if (CGame::GetPools())
++    {
++        CGame::RefreshCompleteEditionPools();
++        ivmp_ce::SessionRuntime::Instance().Tick(engine, now);
++        return;
++    }
++
++    ivmp_ce::SessionRuntime::Instance().Tick(engine, now, false);
++
++    static ULONGLONG nextProbe = 0;
++    if (now < nextProbe) return;
++    nextProbe = now + 100;
++
++    const auto pools = engine.Pools();
++    if (!pools || !*pools.peds || !*pools.vehicles) return;
++    ivmp_ce::LocalPlayer player;
++    if (!ivmp_ce::LocalPlayerReader(engine).Read(player)) return;
++    const auto ped = pools.ResolvePed(player.ped);
++    if (!ped || pools.encode(*pools.peds, ped) != player.ped) return;
++
++    CGame::RefreshCompleteEditionPools();
++    ivmp_ce::Log(L"IV:MP CE: game thread and entity pools ready.\n");
++}
++}
++
+ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+ {
+ 	switch(fdwReason)
+@@ -22,6 +56,37 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+ 			// Disable thread library notifications
+ 			DisableThreadLibraryCalls(hModule);
+ 
++			const auto game = GetModuleHandleW(nullptr);
++			const auto image = reinterpret_cast<const std::uint8_t*>(game);
++			const auto header = ivmp_ce::PeHeader(image);
++			if (ivmp_ce::IsCompleteEditionBuild(header))
++			{
++				COffsets::Init(static_cast<unsigned int>(reinterpret_cast<std::uintptr_t>(game) - 0x400000));
++				if (COffsets::GetVersion() != GAME_VERSION_CE_12059)
++				{
++					ivmp_ce::Log(L"IV:MP CE: GTAIV.exe failed binding validation.\n");
++					return FALSE;
++				}
++				auto& pump = ivmp_ce::FramePump::Instance();
++				if (!pump.Install({ image }, OnCompleteEditionFrame))
++				{
++					ivmp_ce::Log(L"IV:MP CE: script call site is unavailable.\n");
++					return FALSE;
++				}
++				HMODULE pinned = nullptr;
++				if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
++					reinterpret_cast<LPCWSTR>(&OnCompleteEditionFrame), &pinned))
++				{
++					pump.Remove();
++					return FALSE;
++				}
++				ivmp_ce::Log(L"IV:MP CE: client initialized. Load a save and press F9.\n");
++				ivmp_ce::SessionRuntime::PreparePlayerSlots({ image });
++				return TRUE;
++			}
++
++			if (!ivmp_ce::IsLegacyHookLayout(image, header)) return FALSE;
++
+ 			// Create the client instance
+ 			g_pClient = new CClient();
+ 
+@@ -37,7 +102,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+ 	case DLL_PROCESS_DETACH:
+ 		{
+ 			// Call the client OnUnload function
+-			g_pClient->OnUnload();
++			if (g_pClient) g_pClient->OnUnload();
+ 
+ 			// Delete the client instance
+ 			SAFE_DELETE(g_pClient);
+diff --git a/Client/Core/NativeContext.h b/Client/Core/NativeContext.h
+index 0850e3a..a30a3a8 100644
+--- a/Client/Core/NativeContext.h
++++ b/Client/Core/NativeContext.h
+@@ -10,6 +10,7 @@
+ #pragma once
+ 
+ #include "IVCommon.h"
++#include <cstring>
+ 
+ class IVNativeCallContext
+ {
+@@ -44,6 +45,7 @@ public:
+ 		m_pReturn = &m_TempStack;
+ 		m_nArgCount = 0;
+ 		m_nDataCount = 0;
++		std::memset(m_TempStack, 0, sizeof(m_TempStack));
+ 	}
+ 
+ 	template <typename T>
+diff --git a/Client/Core/NativeInvoke.h b/Client/Core/NativeInvoke.h
+index b3aea70..28b77be 100644
+--- a/Client/Core/NativeInvoke.h
++++ b/Client/Core/NativeInvoke.h
+@@ -15,6 +15,7 @@
+ #include "CGame.h"
+ #include <CLogFile.h>
+ #include "COffsets.h"
++#include "CompleteEdition/CEBindings.h"
+ 
+ // Log native calls(detect crash scripting functions)
+ //#define NATIVE_LOG 1
+@@ -28,7 +29,12 @@ private:
+ 	{
+ 		DWORD dwFunc = COffsets::FUNC_ScrVM__FindNativeAddress;
+ 		DWORD dwNativeFunc = NULL;
+-		_asm
++		if (COffsets::GetVersion() == GAME_VERSION_CE_12059)
++		{
++			const auto lookup = reinterpret_cast<ivmp_ce::Engine::Lookup>(dwFunc);
++			if (lookup) dwNativeFunc = reinterpret_cast<DWORD>(lookup(uiHash));
++		}
++		else _asm
+ 		{
+ 			push esi
+ 			mov esi, uiHash
+diff --git a/Client/CrashReporter/Client.CrashReporter.vcxproj b/Client/CrashReporter/Client.CrashReporter.vcxproj
+index 854794d..20f5769 100644
+--- a/Client/CrashReporter/Client.CrashReporter.vcxproj
++++ b/Client/CrashReporter/Client.CrashReporter.vcxproj
+@@ -64,6 +64,7 @@
+     <ClCompile>
+       <WarningLevel>Level3</WarningLevel>
+       <Optimization>MaxSpeed</Optimization>
++      <AdditionalIncludeDirectories>..\..\Shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <IntrinsicFunctions>true</IntrinsicFunctions>
+       <PreprocessorDefinitions>WIN_32;WIN32;_CRT_SECURE_NO_WARNINGS;_CRT_SECURE_NO_DEPRECATE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+diff --git a/Network/Core/CNetClient.cpp b/Network/Core/CNetClient.cpp
+index 22586b7..b22d22d 100644
+--- a/Network/Core/CNetClient.cpp
++++ b/Network/Core/CNetClient.cpp
+@@ -46,10 +46,14 @@ bool CNetClient::Startup()
+ 
+ void CNetClient::Shutdown(int iBlockDuration)
+ {
+-	if(IsConnected())
+-		Disconnect();
+-
++	if (m_bConnected)
++	{
++		m_bConnected = false;
++		m_pRakPeer->CloseConnection(m_serverAddress, true);
++	}
+ 	m_pRakPeer->Shutdown(iBlockDuration);
++	m_serverAddress = RakNet::UNASSIGNED_SYSTEM_ADDRESS;
++	m_serverSocket = CPlayerSocket();
+ }
+ 
+ eConnectionAttemptResult CNetClient::Connect()
+@@ -67,12 +71,8 @@ void CNetClient::Disconnect()
+ {
+ 	if(IsConnected())
+ 	{
+-		m_bConnected = false;
+-		m_pRakPeer->CloseConnection(m_serverAddress, true);
+ 		Shutdown(500);
+ 		Startup();
+-		m_serverAddress = RakNet::UNASSIGNED_SYSTEM_ADDRESS;
+-		m_serverSocket = CPlayerSocket();
+ 	}
+ }
+ 
+diff --git a/Network/Core/CNetServer.cpp b/Network/Core/CNetServer.cpp
+index 6d47327..4fa508d 100644
+--- a/Network/Core/CNetServer.cpp
++++ b/Network/Core/CNetServer.cpp
+@@ -287,18 +287,13 @@ void CNetServer::DeallocatePacket(CPacket * pPacket)
+ 		// Get the player socket
+ 		CPlayerSocket * pPlayerSocket = pPacket->pPlayerSocket;
+ 
+-		// Delete the player socket
++		// Remove the socket before SAFE_DELETE clears the pointer.
++		m_playerSocketList.remove(pPlayerSocket);
+ 		SAFE_DELETE(pPlayerSocket);
+-
+-		// Remove the player socket from the player socket list
+-		if(m_playerSocketList.size() == 1)
+-			m_playerSocketList.clear();
+-		else
+-			m_playerSocketList.remove(pPlayerSocket);
+ 	}
+ 
+-	// Delete the packet data
+-	SAFE_DELETE(pPacket->ucData);
++	// Receive allocated the packet data as an array.
++	SAFE_DELETE_ARRAY(pPacket->ucData);
+ 
+ 	// Delete the packet
+ 	SAFE_DELETE(pPacket);
+diff --git a/Server/Core/CActorManager.cpp b/Server/Core/CActorManager.cpp
+index 1881784..fc436d8 100644
+--- a/Server/Core/CActorManager.cpp
++++ b/Server/Core/CActorManager.cpp
+@@ -178,7 +178,7 @@ String CActorManager::GetActorName(EntityId actorId)
+ 	if(m_bActive[actorId])
+ 		return m_Actors[actorId].strName;
+ 	
+-	return false;
++	return String();
+ }
+ 
+ void CActorManager::HandleClientJoin(EntityId playerId)
+diff --git a/Server/Core/CQuery.cpp b/Server/Core/CQuery.cpp
+index 979dad1..5b2c5a0 100644
+--- a/Server/Core/CQuery.cpp
++++ b/Server/Core/CQuery.cpp
+@@ -360,7 +360,7 @@ String CQuery::GetRuleValue(String strRule)
+ 
+ 	// Does the rule not already exist?
+ 	if(!pRule)
+-		return false;
++		return String();
+ 
+ 	return pRule->strValue;
+ }
+diff --git a/Server/Core/CServerRPCHandler.cpp b/Server/Core/CServerRPCHandler.cpp
+index 4e41827..bc8ebd5 100644
+--- a/Server/Core/CServerRPCHandler.cpp
++++ b/Server/Core/CServerRPCHandler.cpp
+@@ -267,7 +267,7 @@ void CServerRPCHandler::PlayerJoinComplete(CBitStream * pBitStream, CPlayerSocke
+ 		pArguments.push(playerId);
+ 		g_pEvents->Call("playerJoin", &pArguments);
+ 
+-		CLogFile::Printf("[Join] %s (%d) has joined the game.", pPlayer->GetName().Get(), playerId);
++		CLogFile::Printf("[Join] %s (%d) has joined the game from %s.", pPlayer->GetName().Get(), playerId, pSenderSocket->GetAddress(false).Get());
+ 	}
+ }
+ 
+diff --git a/Server/Core/ModuleNatives/VehicleModuleNatives.cpp b/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
+index 48691e9..99dae2d 100644
+--- a/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
++++ b/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
+@@ -403,7 +403,7 @@ namespace Modules
+ 			return occupants;
+ 		}
+ 
+-		return false;
++		return nullptr;
+ 	}
+ 	/*
+ 	// getVehicleOccupants(vehicleid)
+diff --git a/Server/Launcher/Main.cpp b/Server/Launcher/Main.cpp
+index 76969c4..0515d4c 100644
+--- a/Server/Launcher/Main.cpp
++++ b/Server/Launcher/Main.cpp
+@@ -60,7 +60,8 @@ void InputThread(CThread * pCreator)
+ 	{
+ 		// Wait for input from the console
+ 		// TODO: Make non-blocking
+-		fgets(szInputBuffer, sizeof(szInputBuffer), stdin);
++		if(!fgets(szInputBuffer, sizeof(szInputBuffer), stdin))
++			break;
+ 
+ 		// Do we have anything in the input?
+ 		if(szInputBuffer[0] != '\n')
+@@ -74,13 +75,9 @@ void InputThread(CThread * pCreator)
+ 			// Is this the last of the input?
+ 			if(strInputString[sLength - 1] == '\n')
+ 			{
+-#ifdef WIN32
+-				// Replace '\n' with '\0'
+-				strInputString.Truncate(sLength - 1);
+-#else
+-				// Replace '\r\n' with '\0'
+-				strInputString.Truncate(sLength - 2);
+-#endif
++				// Accept either LF or CRLF, including when started by a service.
++				const bool hasCarriageReturn = sLength >= 2 && strInputString[sLength - 2] == '\r';
++				strInputString.Truncate(sLength - (hasCarriageReturn ? 2 : 1));
+ 
+ 				// Add the input string to the server core console input queue
+ 				g_pServer->AddToInputQueue(strInputString);
+diff --git a/Shared/CEvents.h b/Shared/CEvents.h
+index 6e9026a..61086d7 100644
+--- a/Shared/CEvents.h
++++ b/Shared/CEvents.h
+@@ -232,7 +232,8 @@ public:
+ 	CSquirrelArgument Call(String strName, CSquirrel* pScript = NULL)
+ 	{
+ 		CSquirrelArgument pReturn((int)1);
+-		Call(strName, &CSquirrelArguments(), &pReturn, pScript);
++		CSquirrelArguments empty;
++		Call(strName, &empty, &pReturn, pScript);
+ 		return pReturn;
+ 	}
+ 
+diff --git a/Shared/Math/CMath.h b/Shared/Math/CMath.h
+index 6a89075..5ba5eb5 100644
+--- a/Shared/Math/CMath.h
++++ b/Shared/Math/CMath.h
+@@ -12,7 +12,9 @@
+ #pragma once
+ 
+ #ifdef WIN32
++#pragma pack(push, 8)
+ #include <windows.h>
++#pragma pack(pop)
+ #else
+ typedef unsigned long DWORD;
+ #include <string.h>
+diff --git a/Shared/SharedUtility.cpp b/Shared/SharedUtility.cpp
+index b52bd57..a602c5e 100644
+--- a/Shared/SharedUtility.cpp
++++ b/Shared/SharedUtility.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <string.h>
+ #ifdef _WIN32
++#pragma pack(push, 8)
+ #include <winsock2.h>
+ #include <windows.h>
+ #include <mmsystem.h>
+@@ -17,6 +18,7 @@
+ #include <direct.h>
+ #include <WS2tcpip.h>
+ #include <tlhelp32.h>
++#pragma pack(pop)
+ #else
+ #include <sys/socket.h>
+ #include <netinet/in.h>
+diff --git a/Shared/SharedUtility.h b/Shared/SharedUtility.h
+index 39dbf2d..d4341bb 100644
+--- a/Shared/SharedUtility.h
++++ b/Shared/SharedUtility.h
+@@ -12,8 +12,10 @@
+ #pragma once
+ 
+ #ifdef WIN32
++#pragma pack(push, 8)
+ #include <WinSock2.h>
+ #include <windows.h>
++#pragma pack(pop)
+ #else
+ #include <sys/time.h>
+ typedef unsigned long DWORD;

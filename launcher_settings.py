@@ -11,8 +11,8 @@ class DataBlob(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
 
 
-def settings_file():
-    return Path(os.environ["LOCALAPPDATA"]) / "LibertyMultiplayer" / "settings.json"
+def settings_file(profile="settings"):
+    return Path(os.environ["LOCALAPPDATA"]) / "LibertyMultiplayer" / f"{profile}.json"
 
 
 def protect(data, decrypt=False):
@@ -35,14 +35,14 @@ def protect(data, decrypt=False):
         kernel.LocalFree(result.data)
 
 
-def load_settings():
+def load_settings(profile="settings"):
     try:
-        data = json.loads(settings_file().read_text(encoding="utf-8"))
+        data = json.loads(settings_file(profile).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
-    values = {key: data[key] for key in ("folder", "host", "port", "power") if isinstance(data.get(key), str)}
+    values = {key: data[key] for key in ("folder", "host", "port", "power", "nickname") if isinstance(data.get(key), str)}
     try:
         secret = data.get("key_dpapi")
         if isinstance(secret, str) and secret:
@@ -52,10 +52,10 @@ def load_settings():
     return values
 
 
-def save_settings(values):
-    path = settings_file()
+def save_settings(values, profile="settings"):
+    path = settings_file(profile)
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {key: values[key] for key in ("folder", "host", "port", "power") if key in values}
+    data = {key: values[key] for key in ("folder", "host", "port", "power", "nickname") if key in values}
     data["key_dpapi"] = (base64.b64encode(protect(values["key"].encode("utf-8"))).decode("ascii")
                          if values["key"] else "")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:

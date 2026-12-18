@@ -1,0 +1,13 @@
+<settings>
+    <port>9999</port>
+    <httpport>9998</httpport>
+    <httpserver>127.0.0.1</httpserver>
+    <hostaddress>127.0.0.1</hostaddress>
+    <hostname>LibertyMultiplayer Free Roam</hostname>
+    <maxplayers>4</maxplayers>
+    <maxvehicles>128</maxvehicles>
+    <query>true</query>
+    <listed>false</listed>
+    <vehicledamage>true</vehicledamage>
+    <script>freeroam.nut</script>
+</settings>
