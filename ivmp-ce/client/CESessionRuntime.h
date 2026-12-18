@@ -6,6 +6,7 @@
 #include "CERemoteVehicles.h"
 #include "CEVehicleControl.h"
 #include "CESession.h"
+#include "CELog.h"
 #include <Network/CNetworkModule.h>
 #include <cwchar>
 #include <string>
@@ -32,16 +33,21 @@ class SessionRuntime
     RemoteActors actors;
     RemoteVehicles vehicles;
     VehicleControl vehicleControl;
-    ULONGLONG deadline = 0, nextSync = 0;
+    ULONGLONG deadline = 0, nextSync = 0, nextCommand = 0;
+    std::wstring lastRequest;
+    std::string notification;
     bool f9Down = false, autoAttempted = false, sentPosition = false, renderPeers = false;
     bool renderVehicles = false, serverSpawn = false;
     bool spawnApplied = false;
     bool passengerDown = false;
 
-    static void Report(const wchar_t* message)
+    void Report(const wchar_t* message)
     {
         const auto line = std::wstring(L"IV:MP CE: ") + message + L"\n";
-        OutputDebugStringW(line.c_str());
+        Log(line.c_str());
+        char text[512]{};
+        if (WideCharToMultiByte(CP_UTF8, 0, message, -1, text, sizeof(text), nullptr, nullptr))
+            notification = text;
     }
 
     template<std::size_t Size>
@@ -86,6 +92,14 @@ class SessionRuntime
     static void OnPacket(CPacket* packet)
     {
         if (packet) Instance().session.Handle(*packet);
+    }
+
+    void ShowNotification(const Engine& engine, bool worldReady)
+    {
+        if (!worldReady || notification.empty()) return;
+        std::uint32_t result = 0;
+        NativeCall(engine).Invoke(0x0CA539D6, result, "STRING", notification.c_str(), 5000u, 1u);
+        notification.clear();
     }
 
     void Stop()
@@ -244,7 +258,7 @@ public:
         const auto& path = Instance().settingsPath;
         if (!path.empty() && GetPrivateProfileIntW(L"session", L"render_peers", 0, path.c_str()) == 1 &&
             !PlayerSlots::Instance().Install(engine))
-            Report(L"Extra player slots did not match the Complete Edition profile.");
+            Instance().Report(L"Extra player slots did not match the Complete Edition profile.");
     }
 
     static SessionRuntime& Instance()
@@ -255,36 +269,61 @@ public:
         return *runtime;
     }
 
-    void Tick(const Engine& engine, ULONGLONG now)
+    void Tick(const Engine& engine, ULONGLONG now, bool worldReady = true)
     {
         const bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
         const bool toggle = down && !f9Down && IsGameForeground();
         f9Down = down;
 
+        bool requested = false, disconnect = false;
+        if (now >= nextCommand)
+        {
+            nextCommand = now + 250;
+            wchar_t request[80]{};
+            GetPrivateProfileStringW(L"session", L"request", L"", request, _countof(request), settingsPath.c_str());
+            if (request[0] && lastRequest != request)
+            {
+                lastRequest = request;
+                requested = true;
+                disconnect = GetPrivateProfileIntW(L"session", L"auto_connect", 0, settingsPath.c_str()) != 1;
+            }
+        }
+        if (requested && (peer || disconnect))
+        {
+            Report(L"Disconnected from the IV:MP server.");
+            if (worldReady) ClearWorld(engine);
+            Stop();
+        }
         Settings settings;
-        if (!autoAttempted || (toggle && !peer)) settings = ReadSettings();
+        if (!autoAttempted || (requested && !disconnect) || (toggle && !peer)) settings = ReadSettings();
         const bool shouldConnect = !autoAttempted && settings.autoConnect;
         autoAttempted = true;
         if (toggle && peer)
         {
             Report(L"Disconnected from the IV:MP server.");
-            ClearWorld(engine);
+            if (worldReady) ClearWorld(engine);
             Stop();
             return;
         }
-        if (!peer && (toggle || shouldConnect)) Start(settings, now);
+        if (!peer && !disconnect && (toggle || shouldConnect || requested)) Start(settings, now);
+        ShowNotification(engine, worldReady);
         if (!peer) return;
 
         peer->Process();
-        if (session.CompleteJoin()) Report(L"Joined the IV:MP server.");
+        if (session.CompleteJoin())
+        {
+            Report(L"Joined the IV:MP server.");
+            ShowNotification(engine, worldReady);
+        }
         const auto state = session.GetState();
-        if (state == Session::State::Joined) SyncWorld(engine, now);
-        else if (state == Session::State::Failed || now >= deadline)
+        if (state == Session::State::Joined && worldReady) SyncWorld(engine, now);
+        else if (state == Session::State::Failed || (state != Session::State::Joined && now >= deadline))
         {
             Report(state == Session::State::Failed ? session.Status() : L"The IV:MP connection timed out.");
-            ClearWorld(engine);
+            if (worldReady) ClearWorld(engine);
             Stop();
         }
+        ShowNotification(engine, worldReady);
     }
 };
 }

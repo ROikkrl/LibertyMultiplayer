@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CELocalPlayer.h"
+#include "CELog.h"
 #include "CEPlayerSlots.h"
 #include "CESession.h"
 #include "CERemoteVehicles.h"
@@ -86,7 +87,7 @@ class RemoteActors
         if (!actor.updatedAt)
         {
             native.Invoke(0x04CF0105, result, actor.handle, 1u); // SET_CHAR_VISIBLE
-            OutputDebugStringW(L"IV:MP CE: remote Niko is visible in a player slot.\n");
+            Log(L"IV:MP CE: remote Niko is visible in a player slot.\n");
         }
         actor.updatedAt = now;
     }

@@ -7,7 +7,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-from ce_installer import connection, install
+from ce_installer import connection, install, request_connection
 from launcher_settings import load_settings, save_settings
 
 
@@ -21,6 +21,8 @@ class Launcher:
         self.root = root
         self.results = queue.Queue()
         self.busy = False
+        self.log_offset = 0
+        self.log_path = None
         stored = load_settings(PROFILE)
         self.options = {key: tk.StringVar(value=stored.get(key, default)) for key, default in (
             ("folder", ""), ("host", "127.0.0.1"), ("port", "9999"), ("nickname", "Niko"), ("key", ""),
@@ -47,13 +49,19 @@ class Launcher:
         patch.grid(row=5, column=1, sticky="w", pady=(12, 5))
         check = ttk.Button(panel, text="Проверить сервер", command=self.probe)
         check.grid(row=5, column=2, padx=(8, 0))
-        self.buttons = browse, patch, check
+        connect = ttk.Button(panel, text="Подключиться", command=lambda: self.session(True))
+        connect.grid(row=6, column=1, sticky="w", pady=5)
+        disconnect = ttk.Button(panel, text="Отключиться", command=lambda: self.session(False))
+        disconnect.grid(row=7, column=1, sticky="w", pady=5)
+        self.buttons = browse, patch, check, connect, disconnect
         ttk.Button(panel, text="GitHub Releases", command=lambda: webbrowser.open(RELEASES)).grid(
             row=6, column=2, sticky="e", pady=5,
         )
         ttk.Label(panel, textvariable=self.status, wraplength=515).grid(
-            row=7, column=0, columnspan=3, sticky="ew", pady=(5, 0),
+            row=8, column=0, columnspan=3, sticky="ew", pady=(5, 0),
         )
+        self.log = tk.Text(panel, height=8, width=65, state="disabled", wrap="word")
+        self.log.grid(row=9, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.refresh)
 
@@ -95,6 +103,48 @@ class Launcher:
 
         self.run("Проверяю игру и устанавливаю Free Roam…", apply)
 
+    def session(self, enabled):
+        try:
+            self.save()
+            game = request_connection(Path(self.options["folder"].get().strip()), self.parsed(), enabled)
+            path = game / "ivmp-ce.log"
+            if self.log_path != path:
+                self.log_path = path
+                self.log_offset = path.stat().st_size if path.exists() else 0
+            if enabled:
+                os.startfile("steam://rungameid/12210")
+                self.status.set("Запрос подключения отправлен. Ожидаю подтверждения клиента GTA IV…")
+            else:
+                self.status.set("Запрос отключения отправлен в GTA IV.")
+        except (OSError, ValueError) as error:
+            self.status.set(str(error))
+
+    def read_log(self):
+        if self.log_path is None:
+            folder = self.options["folder"].get().strip()
+            if folder:
+                self.log_path = Path(folder) / "ivmp-ce.log"
+        if self.log_path is None or not self.log_path.exists():
+            return
+        try:
+            if self.log_path.stat().st_size < self.log_offset:
+                self.log_offset = 0
+            with self.log_path.open("rb") as stream:
+                stream.seek(self.log_offset)
+                data = stream.read(65536)
+                self.log_offset = stream.tell()
+            if data:
+                text = data.decode("utf-8", errors="replace")
+                self.log.configure(state="normal")
+                self.log.insert("end", text)
+                if int(self.log.index("end-1c").split(".")[0]) > 500:
+                    self.log.delete("1.0", "100.0")
+                self.log.see("end")
+                self.log.configure(state="disabled")
+                self.status.set(text.strip().splitlines()[-1].removeprefix("IV:MP CE: "))
+        except OSError:
+            pass
+
     def probe(self):
         try:
             host, port, _, _ = self.parsed()
@@ -134,6 +184,7 @@ class Launcher:
         threading.Thread(target=worker, daemon=True).start()
 
     def refresh(self):
+        self.read_log()
         try:
             message = self.results.get_nowait()
         except queue.Empty:

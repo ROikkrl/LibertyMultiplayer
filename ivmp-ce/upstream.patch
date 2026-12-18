@@ -246,10 +246,10 @@ index 1170246..e6e0585 100644
  template <typename T>
  struct CSimpleCollection
 diff --git a/Client/Core/Main.cpp b/Client/Core/Main.cpp
-index eca31da..893779d 100644
+index eca31da..dd067b4 100644
 --- a/Client/Core/Main.cpp
 +++ b/Client/Core/Main.cpp
-@@ -10,9 +10,41 @@
+@@ -10,9 +10,43 @@
  #include <windows.h>
  #include <Common.h>
  #include "CClient.h"
@@ -272,6 +272,8 @@ index eca31da..893779d 100644
 +        return;
 +    }
 +
++    ivmp_ce::SessionRuntime::Instance().Tick(engine, now, false);
++
 +    static ULONGLONG nextProbe = 0;
 +    if (now < nextProbe) return;
 +    nextProbe = now + 100;
@@ -284,14 +286,14 @@ index eca31da..893779d 100644
 +    if (!ped || pools.encode(*pools.peds, ped) != player.ped) return;
 +
 +    CGame::RefreshCompleteEditionPools();
-+    OutputDebugStringW(L"IV:MP CE: game thread and entity pools ready.\n");
++    ivmp_ce::Log(L"IV:MP CE: game thread and entity pools ready.\n");
 +}
 +}
 +
  BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
  {
  	switch(fdwReason)
-@@ -22,6 +54,36 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+@@ -22,6 +56,37 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
  			// Disable thread library notifications
  			DisableThreadLibraryCalls(hModule);
  
@@ -303,13 +305,13 @@ index eca31da..893779d 100644
 +				COffsets::Init(static_cast<unsigned int>(reinterpret_cast<std::uintptr_t>(game) - 0x400000));
 +				if (COffsets::GetVersion() != GAME_VERSION_CE_12059)
 +				{
-+					OutputDebugStringW(L"IV:MP CE: GTAIV.exe failed binding validation.\n");
++					ivmp_ce::Log(L"IV:MP CE: GTAIV.exe failed binding validation.\n");
 +					return FALSE;
 +				}
 +				auto& pump = ivmp_ce::FramePump::Instance();
 +				if (!pump.Install({ image }, OnCompleteEditionFrame))
 +				{
-+					OutputDebugStringW(L"IV:MP CE: script call site is unavailable.\n");
++					ivmp_ce::Log(L"IV:MP CE: script call site is unavailable.\n");
 +					return FALSE;
 +				}
 +				HMODULE pinned = nullptr;
@@ -319,6 +321,7 @@ index eca31da..893779d 100644
 +					pump.Remove();
 +					return FALSE;
 +				}
++				ivmp_ce::Log(L"IV:MP CE: client initialized. Load a save and press F9.\n");
 +				ivmp_ce::SessionRuntime::PreparePlayerSlots({ image });
 +				return TRUE;
 +			}
@@ -328,7 +331,7 @@ index eca31da..893779d 100644
  			// Create the client instance
  			g_pClient = new CClient();
  
-@@ -37,7 +99,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
+@@ -37,7 +102,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
  	case DLL_PROCESS_DETACH:
  		{
  			// Call the client OnUnload function
@@ -483,6 +486,19 @@ index 979dad1..5b2c5a0 100644
  
  	return pRule->strValue;
  }
+diff --git a/Server/Core/CServerRPCHandler.cpp b/Server/Core/CServerRPCHandler.cpp
+index 4e41827..bc8ebd5 100644
+--- a/Server/Core/CServerRPCHandler.cpp
++++ b/Server/Core/CServerRPCHandler.cpp
+@@ -267,7 +267,7 @@ void CServerRPCHandler::PlayerJoinComplete(CBitStream * pBitStream, CPlayerSocke
+ 		pArguments.push(playerId);
+ 		g_pEvents->Call("playerJoin", &pArguments);
+ 
+-		CLogFile::Printf("[Join] %s (%d) has joined the game.", pPlayer->GetName().Get(), playerId);
++		CLogFile::Printf("[Join] %s (%d) has joined the game from %s.", pPlayer->GetName().Get(), playerId, pSenderSocket->GetAddress(false).Get());
+ 	}
+ }
+ 
 diff --git a/Server/Core/ModuleNatives/VehicleModuleNatives.cpp b/Server/Core/ModuleNatives/VehicleModuleNatives.cpp
 index 48691e9..99dae2d 100644
 --- a/Server/Core/ModuleNatives/VehicleModuleNatives.cpp

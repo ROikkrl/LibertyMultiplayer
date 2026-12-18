@@ -1,3 +1,5 @@
+import configparser
+import uuid
 import hashlib
 import os
 import shutil
@@ -98,3 +100,30 @@ def install(selected, bundle, options):
         files[settings.name] = settings
         ensure_game_closed()
         return install_files(game, bundle, files)
+
+
+def request_connection(selected, options, enabled):
+    game = locate_game(selected)
+    if not (game / "IVMP.CE.asi").is_file() or not (game / "Network.Core.dll").is_file():
+        raise ValueError("Сначала установи мод в выбранную папку GTA IV.")
+    host, port, nickname, password = options
+    path = game / "ivmp-ce.ini"
+    settings = configparser.ConfigParser(interpolation=None)
+    if path.exists():
+        raw = path.read_bytes()
+        settings.read_string(raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"))
+    if not settings.has_section("session"):
+        settings.add_section("session")
+    settings["session"].update(host=host, port=str(port), nickname=nickname,
+                               password='"' + password + '"', auto_connect=str(int(enabled)),
+                               request=uuid.uuid4().hex)
+    for key in ("render_peers", "render_vehicles"):
+        settings["session"].setdefault(key, "1")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-16", dir=game, delete=False) as output:
+        temporary = Path(output.name)
+        settings.write(output, space_around_delimiters=False)
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return game
